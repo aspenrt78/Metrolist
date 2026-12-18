@@ -21,6 +21,14 @@ data class AndroidPlaybackRecoveryRequest(
     val freshAudioSession: Boolean = false,
 )
 
+/** A transition measured in the outgoing track's media clock, not wall-clock seconds. */
+data class SmartMixTransition(
+    val startPositionMs: Long,
+    val durationMs: Long,
+    val speed: Float,
+    val pitch: Float,
+)
+
 interface AndroidPlaybackPlayer {
     val currentSong: StateFlow<SongItem?>
     val isPlaying: StateFlow<Boolean>
@@ -121,10 +129,14 @@ interface AndroidPlaybackPlayer {
         durationMs: Long,
     )
 
-    fun prepareSmartMix(
+    fun smartMixTransition(
         outgoing: SongItem,
         incoming: SongItem,
-    ): Long = 0L
+        outgoingDurationMs: Long,
+        incomingDurationMs: Long,
+    ): SmartMixTransition? = null
+
+    fun prepareSmartMix(transition: SmartMixTransition): Boolean = false
 
     fun rankSmartMixRecommendations(
         anchor: SongItem?,

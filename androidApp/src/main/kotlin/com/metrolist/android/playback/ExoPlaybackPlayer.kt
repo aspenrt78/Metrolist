@@ -1182,7 +1182,18 @@ class ExoPlaybackPlayer(
                     _playbackSpeed,
                 ) { playing, wantsPlayback, state, visible, speed ->
                     Triple(shouldSamplePlaybackProgress(playing, wantsPlayback, state), visible, speed)
-                }.combine(snapshotFlow { Settings.shared.crossfadeEnabled to Settings.shared.crossfadeDuration }) { playback, crossfade ->
+                }.combine(
+                    snapshotFlow {
+                        val duration =
+                            if (Settings.shared.smartMixCrossfade) {
+                                // The analyzer accepts tempos down to 60 BPM: at most four seconds per bar.
+                                maxOf(Settings.shared.crossfadeDuration, Settings.shared.smartMixBars.coerceIn(1, 16) * 4f + 2f)
+                            } else {
+                                Settings.shared.crossfadeDuration
+                            }
+                        Settings.shared.crossfadeEnabled to duration
+                    },
+                ) { playback, crossfade ->
                     playback to crossfade
                 }.combine(sleepingForOffloadState) { state, sleeping ->
                     state to sleeping
@@ -1467,21 +1478,21 @@ class ExoPlaybackPlayer(
         }
     }
 
-    override fun prepareSmartMix(
+    override fun smartMixTransition(
         outgoing: SongItem,
         incoming: SongItem,
-    ): Long {
+        outgoingDurationMs: Long,
+        incomingDurationMs: Long,
+    ): SmartMixTransition? {
         if (!Settings.shared.smartMixCrossfade || !Settings.shared.crossfadeEnabled ||
-            !canFadeOutAfterPromotion || isCasting() || controllerClock != null ||
-            outgoing.isLive || incoming.isLive || outgoing.isPodcast || incoming.isPodcast
+            Settings.shared.skipSilence || !canFadeOutAfterPromotion || isCasting() || controllerClock != null ||
+            outgoing.isLive || incoming.isLive || outgoing.isPodcast || incoming.isPodcast ||
+            nextPlayer == null
         ) {
-            return 0L
+            return null
         }
-        val candidate = nextPlayer ?: return 0L
-        resetSmartMix()
-        val from = smartMixLibrary.profile(currentResource?.videoId) ?: return 0L
-        val to = smartMixLibrary.profile(nextResource?.videoId) ?: return 0L
-        val position = getRealtimePositionMs()
+        val from = smartMixLibrary.profile(currentResource?.videoId) ?: return null
+        val to = smartMixLibrary.profile(nextResource?.videoId) ?: return null
         val base = currentTempoPitch()
         val plan =
             smartMixPlan(
@@ -1489,20 +1500,28 @@ class ExoPlaybackPlayer(
                 incoming = to,
                 maxTempoPercent = Settings.shared.smartMixMaxTempoPercent.coerceIn(1f, 10f),
                 matchKey = Settings.shared.smartMixHarmonic,
-                matchBeat = Settings.shared.smartMixBeatSync && !Settings.shared.skipSilence,
-                positionMs = position,
+                matchBeat = Settings.shared.smartMixBeatSync,
+                bars = Settings.shared.smartMixBars,
+                outgoingDurationMs = outgoingDurationMs,
+                incomingDurationMs = incomingDurationMs,
                 speed = base.speed,
                 pitch = base.pitch,
-            ) ?: return 0L
-        val speed = normalizePlaybackTempo(plan.speed) ?: return 0L
-        val pitch = normalizePlaybackTempo(plan.pitch) ?: return 0L
-        if (speed != plan.speed || pitch != plan.pitch) return 0L
-        if (speed != base.speed || pitch != base.pitch) {
+            ) ?: return null
+        val speed = normalizePlaybackTempo(plan.speed) ?: return null
+        val pitch = normalizePlaybackTempo(plan.pitch) ?: return null
+        return plan.takeIf { speed == it.speed && pitch == it.pitch }
+    }
+
+    override fun prepareSmartMix(transition: SmartMixTransition): Boolean {
+        if (!Settings.shared.smartMixCrossfade || !Settings.shared.crossfadeEnabled || Settings.shared.skipSilence) return false
+        val candidate = nextPlayer ?: return false
+        resetSmartMix()
+        val base = currentTempoPitch()
+        if (transition.speed != base.speed || transition.pitch != base.pitch) {
             smartMixPlayer = candidate
-            setPlaybackParameters(candidate, PlaybackParameters(speed, pitch))
+            setPlaybackParameters(candidate, PlaybackParameters(transition.speed, transition.pitch))
         }
-        val remainingMs = (_duration.value - position) / base.speed
-        return plan.startDelayMs.takeIf { it < remainingMs - 750 } ?: 0L
+        return true
     }
 
     private fun resetSmartMix() {

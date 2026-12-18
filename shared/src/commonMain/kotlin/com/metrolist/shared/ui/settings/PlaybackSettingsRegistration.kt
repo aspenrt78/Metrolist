@@ -271,7 +271,14 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
             }
             inlineSlider(
                 id = "crossfadeDuration",
-                title = stringResource(Res.string.crossfade_duration),
+                title =
+                    stringResource(
+                        if (host.platform == SettingsPlatform.ANDROID && settings.smartMixCrossfade) {
+                            Res.string.smart_mix_fallback_duration
+                        } else {
+                            Res.string.crossfade_duration
+                        },
+                    ),
                 valueLabel =
                     pluralStringResource(
                         Res.plurals.seconds,
@@ -305,6 +312,20 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                     checked = settings.smartMixCrossfade,
                     enabled = settings.crossfadeEnabled,
                 ) { settings.smartMixCrossfade = it }
+                val barChoices =
+                    listOf(1, 2, 4, 8, 16).map { bars ->
+                        SettingsChoice(bars.toString(), pluralStringResource(Res.plurals.smart_mix_bar_count, bars, bars))
+                    }
+                val selectedBars = barChoices.firstOrNull { it.id == settings.smartMixBars.toString() } ?: barChoices[2]
+                choice(
+                    id = "smartMixBars",
+                    title = stringResource(Res.string.smart_mix_transition_length),
+                    valueLabel = selectedBars.label,
+                    choices = barChoices,
+                    selectedChoiceId = selectedBars.id,
+                    enabled = settings.crossfadeEnabled && settings.smartMixCrossfade,
+                    description = stringResource(Res.string.smart_mix_transition_length_description),
+                ) { settings.smartMixBars = it.toInt() }
                 switch(
                     id = "smartMixHarmonic",
                     title = stringResource(Res.string.smart_mix_harmonic),

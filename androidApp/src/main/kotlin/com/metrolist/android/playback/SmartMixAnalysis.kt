@@ -66,6 +66,7 @@ private fun harmonicShift(
     incoming: Int?,
 ): Int {
     if (outgoing == null || incoming == null) return 0
+
     fun compatible(key: Int): Boolean {
         val root = key % 12
         val target = outgoing % 12
@@ -83,7 +84,9 @@ private fun harmonicShift(
 }
 
 /** Versioned, bounded cache of derived audio features, never PCM. */
-internal class SmartMixLibrary(context: Context) {
+internal class SmartMixLibrary(
+    context: Context,
+) {
     private val preferences = context.getSharedPreferences("smart_mix_profiles_v1", Context.MODE_PRIVATE)
     private val profiles = LinkedHashMap<String, SmartMixProfile>(16, 0.75f, true)
     private val attempted = mutableSetOf<String>()
@@ -192,6 +195,7 @@ internal object SmartMixAnalysis {
         val onsets = DoubleArray(frameCount) { (flux[it] - mean).coerceAtLeast(0.0) }
         val minLag = (60_000.0 / MAX_BPM / FRAME_MS).toInt()
         val maxLag = (60_000.0 / MIN_BPM / FRAME_MS).roundToInt()
+
         fun correlation(lag: Int): Double {
             var dot = 0.0
             var leftEnergy = 0.0
@@ -242,21 +246,22 @@ internal object SmartMixAnalysis {
         val minor = doubleArrayOf(6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17)
         val mean = chroma.average()
         val scores =
-            (0..23).map { key ->
-                val template = if (key < 12) major else minor
-                val templateMean = template.average()
-                var dot = 0.0
-                var a = 0.0
-                var b = 0.0
-                for (i in 0 until 12) {
-                    val p = chroma[(i + key % 12) % 12] - mean
-                    val q = template[i] - templateMean
-                    dot += p * q
-                    a += p * p
-                    b += q * q
-                }
-                key to if (a > 0 && b > 0) dot / sqrt(a * b) else 0.0
-            }.sortedByDescending { it.second }
+            (0..23)
+                .map { key ->
+                    val template = if (key < 12) major else minor
+                    val templateMean = template.average()
+                    var dot = 0.0
+                    var a = 0.0
+                    var b = 0.0
+                    for (i in 0 until 12) {
+                        val p = chroma[(i + key % 12) % 12] - mean
+                        val q = template[i] - templateMean
+                        dot += p * q
+                        a += p * p
+                        b += q * q
+                    }
+                    key to if (a > 0 && b > 0) dot / sqrt(a * b) else 0.0
+                }.sortedByDescending { it.second }
         val best = scores[0]
         return best.first.takeIf { best.second >= 0.6 && best.second - scores[1].second >= 0.08 }
     }

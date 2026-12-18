@@ -229,6 +229,7 @@ import com.metrolist.shared.constants.SleepTimerDefaultMinutesKey
 import com.metrolist.shared.constants.SliderTrackThicknessDpKey
 import com.metrolist.shared.constants.SlimNavBarKey
 import com.metrolist.shared.constants.SmartMixAutoplayKey
+import com.metrolist.shared.constants.SmartMixBarsKey
 import com.metrolist.shared.constants.SmartMixBeatSyncKey
 import com.metrolist.shared.constants.SmartMixCrossfadeKey
 import com.metrolist.shared.constants.SmartMixHarmonicKey
@@ -560,6 +561,7 @@ class Settings(
     var smartMixMaxTempoPercent by preference(SmartMixMaxTempoPercentKey, 5f)
     var smartMixHarmonic by preference(SmartMixHarmonicKey, true)
     var smartMixBeatSync by preference(SmartMixBeatSyncKey, true)
+    var smartMixBars by preference(SmartMixBarsKey, 4)
     var audioOffloadFailedBuild by preference(AudioOffloadFailedBuildKey, "")
     var sponsorBlockEnabled by preference(SponsorBlockEnabledKey, false)
     var skipSilence by preference(false)

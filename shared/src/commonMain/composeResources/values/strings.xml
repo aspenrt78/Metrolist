@@ -3253,7 +3253,14 @@
     <!-- Translators: Option or section label for crossfade in the settings. -->
     <string name="crossfade">Crossfade</string>
     <string name="smart_mix_crossfade">Smart crossfade</string>
-    <string name="smart_mix_crossfade_description">Match the tempo of analyzed tracks during transitions. Learns track information locally during playback; other tracks use normal crossfade.</string>
+    <string name="smart_mix_crossfade_description">Match tempos and mix analyzed tracks over musical bars. Learns track information locally during playback; other tracks use normal crossfade.</string>
+    <string name="smart_mix_transition_length">Smart mix transition length</string>
+    <string name="smart_mix_transition_length_description">Four beats per bar, based on the outgoing tempo. Short tracks may use fewer bars. Normal crossfade is used when analysis is unavailable or silence skipping is active.</string>
+    <string name="smart_mix_fallback_duration">Fallback crossfade duration</string>
+    <plurals name="smart_mix_bar_count">
+        <item quantity="one">%1$d bar</item>
+        <item quantity="other">%1$d bars</item>
+    </plurals>
     <string name="smart_mix_harmonic">Harmonic key matching</string>
     <string name="smart_mix_harmonic_description">Adjust pitch by up to two semitones when musical keys can be matched confidently.</string>
     <string name="smart_mix_beat_sync">Beat synchronization</string>

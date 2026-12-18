@@ -5,10 +5,12 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.log2
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -19,12 +21,6 @@ internal data class SmartMixProfile(
 ) {
     val beatMs: Double get() = 60_000.0 / bpm
 }
-
-internal data class SmartMixPlan(
-    val speed: Float,
-    val pitch: Float,
-    val startDelayMs: Long,
-)
 
 internal fun smartMixTempoRatio(
     outgoing: SmartMixProfile,
@@ -37,26 +33,50 @@ internal fun smartMixPlan(
     maxTempoPercent: Float,
     matchKey: Boolean,
     matchBeat: Boolean,
-    positionMs: Long,
+    bars: Int,
+    outgoingDurationMs: Long,
+    incomingDurationMs: Long,
     speed: Float,
     pitch: Float,
-): SmartMixPlan? {
+): SmartMixTransition? {
     if (!maxTempoPercent.isFinite() || speed <= 0f || pitch <= 0f) return null
     val ratio = smartMixTempoRatio(outgoing, incoming)
     if (abs(ratio - 1.0) > maxTempoPercent / 100.0) return null
     val semitones = if (matchKey) harmonicShift(outgoing.key, incoming.key) else 0
-    val delay =
+    val period = outgoing.beatMs
+    if (!period.isFinite() || period <= 0.0 || !ratio.isFinite() || ratio <= 0.0) return null
+
+    // The analyzer estimates beat phase, not meter or downbeats. Assume four beats per bar.
+    val barMs = period * 4
+    val phase =
         if (matchBeat && outgoing.beatOffsetMs != null && incoming.beatOffsetMs != null) {
-            val period = outgoing.beatMs
-            val phase = outgoing.beatOffsetMs - positionMs - incoming.beatOffsetMs / ratio
-            ((phase % period + period) % period / speed).roundToInt().toLong()
+            outgoing.beatOffsetMs - incoming.beatOffsetMs / ratio
         } else {
-            0L
+            null
         }
-    return SmartMixPlan(
+    // Leave room to align to an earlier beat and retain at least one second of each track.
+    val alignmentMargin = if (phase != null) period else 0.0
+    val maximumFadeMs =
+        minOf(
+            outgoingDurationMs - 1_000.0 - alignmentMargin,
+            incomingDurationMs / ratio - 1_000.0,
+        )
+    val availableBars = (maximumFadeMs / barMs).toInt()
+    val transitionBars = minOf(bars.coerceIn(1, 16), availableBars)
+    if (transitionBars < 1) return null
+    val durationMs = (transitionBars * barMs).roundToLong()
+    val latestStart = outgoingDurationMs - durationMs - 250L
+    val startPositionMs =
+        if (phase != null) {
+            (phase + floor((latestStart - phase) / period) * period).roundToLong()
+        } else {
+            latestStart
+        }
+    return SmartMixTransition(
+        startPositionMs = startPositionMs.coerceAtLeast(0L),
+        durationMs = durationMs,
         speed = speed * ratio.toFloat(),
         pitch = pitch * 2.0.pow(semitones / 12.0).toFloat(),
-        startDelayMs = delay,
     )
 }
 

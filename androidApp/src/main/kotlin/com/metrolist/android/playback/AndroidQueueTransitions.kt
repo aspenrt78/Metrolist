@@ -160,15 +160,26 @@ internal class AndroidQueueTransitions(
                 val current = player.currentSong.value
                 val isGapless =
                     Settings.shared.crossfadeGapless && songsShareAlbum(current, next)
+                val incomingDurationMs =
+                    player.nextPlaybackDurationMs.takeIf { it > 0L } ?: next.duration?.times(1_000L) ?: 0L
+                val smartMix =
+                    if (!isGapless && current != null && nextTrackPreloadToken?.queueSongId == next.id &&
+                        nextTrackPreloadExpectedInstanceId == player.currentPlaybackInstanceId
+                    ) {
+                        player.smartMixTransition(current, next, duration, incomingDurationMs)
+                    } else {
+                        null
+                    }
                 val crossfadeDurationMs =
-                    playbackCrossfadeDurationMs(
-                        enabled = Settings.shared.crossfadeEnabled,
-                        preserveSameAlbumGapless = Settings.shared.crossfadeGapless,
-                        sameAlbum = isGapless,
-                        configuredDurationMs = (Settings.shared.crossfadeDuration * 1_000f).toLong().coerceAtLeast(1_000L),
-                        outgoingDurationMs = duration,
-                        incomingDurationMs = next.duration?.times(1_000L) ?: duration,
-                    )
+                    smartMix?.let { duration - it.startPositionMs + 250L }
+                        ?: playbackCrossfadeDurationMs(
+                            enabled = Settings.shared.crossfadeEnabled,
+                            preserveSameAlbumGapless = Settings.shared.crossfadeGapless,
+                            sameAlbum = isGapless,
+                            configuredDurationMs = (Settings.shared.crossfadeDuration * 1_000f).toLong().coerceAtLeast(1_000L),
+                            outgoingDurationMs = duration,
+                            incomingDurationMs = next.duration?.times(1_000L) ?: duration,
+                        )
                 if (
                     shouldStartAndroidCrossfade(
                         playbackPositionMs = position,
@@ -183,7 +194,7 @@ internal class AndroidQueueTransitions(
                         stopAfterCurrentSong = sleepTimer.isStopAfterCurrentSong,
                     )
                 ) {
-                    startAndroidCrossfade()
+                    startAndroidCrossfade(smartMix)
                 }
             }
         }
@@ -538,7 +549,7 @@ internal class AndroidQueueTransitions(
         player.cancelNext()
     }
 
-    fun startAndroidCrossfade() {
+    fun startAndroidCrossfade(smartMix: SmartMixTransition? = null) {
         if (AndroidDeviceConnect.manager.remote.isActive || AndroidListenTogetherManager.isGuestPlaybackLocked) return
         val token = nextTrackPreloadToken ?: return
         val resource = nextTrackPreloadResource ?: return
@@ -557,9 +568,27 @@ internal class AndroidQueueTransitions(
         crossfadeJob?.cancel()
         crossfadeJob =
             scope.launch {
-                val outgoing = player.currentSong.value
-                val delayMs = outgoing?.let { player.prepareSmartMix(it, nextSong) } ?: 0L
-                if (delayMs > 0L) delay(delayMs.milliseconds)
+                // Start waiting slightly before the target beat, then use the outgoing player's media clock.
+                if (smartMix != null) {
+                    while (
+                        isActive && player.isPlaying.value && isPreloadedPlaybackModeCurrent() &&
+                        player.isPreloadedPlaybackActive(token) &&
+                        player.getRealtimePositionMs() < smartMix.startPositionMs
+                    ) {
+                        delay(CROSSFADE_UPDATE_INTERVAL_MS.milliseconds)
+                    }
+                    if (!player.isPlaying.value || !Settings.shared.crossfadeEnabled ||
+                        !isPreloadedPlaybackModeCurrent() || !player.isPreloadedPlaybackActive(token) ||
+                        expectedInstanceId != player.currentPlaybackInstanceId || !player.prepareSmartMix(smartMix)
+                    ) {
+                        val advanceAfterAbort = crossfadeCompletionGuard.takeConsumedCompletion()
+                        crossfadeCompletionGuard.clear()
+                        isCrossfading = false
+                        crossfadeJob = null
+                        if (advanceAfterAbort) onAdvance()
+                        return@launch
+                    }
+                }
                 if (!isPreloadedPlaybackModeCurrent() || !player.startNextPlayback()) {
                     val advanceAfterAbort = crossfadeCompletionGuard.takeConsumedCompletion()
                     crossfadeCompletionGuard.clear()
@@ -568,7 +597,8 @@ internal class AndroidQueueTransitions(
                     if (advanceAfterAbort) onAdvance()
                     return@launch
                 }
-                val endPositionMs = player.duration.value
+                val naturalEndPositionMs = player.duration.value
+                if (smartMix != null) player.setCrossfadeProgress(0f, smartMix.durationMs)
                 val renderWaitStartedAt = SystemClock.elapsedRealtime()
                 while (
                     isActive && isPreloadedPlaybackModeCurrent() && player.isPreloadedPlaybackActive(token) &&
@@ -587,6 +617,8 @@ internal class AndroidQueueTransitions(
                     return@launch
                 }
                 val startPositionMs = player.getRealtimePositionMs()
+                val endPositionMs =
+                    smartMix?.let { minOf(naturalEndPositionMs, startPositionMs + it.durationMs) } ?: naturalEndPositionMs
                 var progress = if (crossfadeCompletionGuard.hasConsumedCompletion) 1f else 0f
                 // The incoming song becomes current once it is audible; the outgoing player only fades out.
                 // Podcast SponsorBlock skips seek the current episode, which would cut the fade short, so a fade from or into

@@ -297,6 +297,39 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 settings.crossfadeGapless = it
                 host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
             }
+            if (host.platform == SettingsPlatform.ANDROID) {
+                switch(
+                    id = "smartMixCrossfade",
+                    title = stringResource(Res.string.smart_mix_crossfade),
+                    description = stringResource(Res.string.smart_mix_crossfade_description),
+                    checked = settings.smartMixCrossfade,
+                    enabled = settings.crossfadeEnabled,
+                ) { settings.smartMixCrossfade = it }
+                switch(
+                    id = "smartMixHarmonic",
+                    title = stringResource(Res.string.smart_mix_harmonic),
+                    description = stringResource(Res.string.smart_mix_harmonic_description),
+                    checked = settings.smartMixHarmonic,
+                    enabled = settings.crossfadeEnabled && settings.smartMixCrossfade,
+                ) { settings.smartMixHarmonic = it }
+                switch(
+                    id = "smartMixBeatSync",
+                    title = stringResource(Res.string.smart_mix_beat_sync),
+                    description = stringResource(Res.string.smart_mix_beat_sync_description),
+                    checked = settings.smartMixBeatSync,
+                    enabled = settings.crossfadeEnabled && settings.smartMixCrossfade,
+                ) { settings.smartMixBeatSync = it }
+                inlineSlider(
+                    id = "smartMixMaxTempoPercent",
+                    title = stringResource(Res.string.smart_mix_tempo_difference),
+                    valueLabel = "${settings.smartMixMaxTempoPercent.roundToInt()}${stringResource(Res.string.percent_symbol)}",
+                    value = settings.smartMixMaxTempoPercent,
+                    defaultValue = settings.defaultValue(settings::smartMixMaxTempoPercent),
+                    range = 1f..10f,
+                    steps = 8,
+                    enabled = (settings.crossfadeEnabled && settings.smartMixCrossfade) || settings.smartMixAutoplay,
+                ) { settings.smartMixMaxTempoPercent = it.roundToInt().toFloat() }
+            }
         }
         group("queue", stringResource(Res.string.queue)) {
             switch(
@@ -345,6 +378,14 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 description = stringResource(Res.string.auto_load_more_desc),
                 checked = settings.autoLoadMore,
             ) { settings.autoLoadMore = it }
+            if (host.platform == SettingsPlatform.ANDROID) {
+                switch(
+                    id = "smartMixAutoplay",
+                    title = stringResource(Res.string.smart_mix_autoplay),
+                    description = stringResource(Res.string.smart_mix_autoplay_description),
+                    checked = settings.smartMixAutoplay,
+                ) { settings.smartMixAutoplay = it }
+            }
             switch(
                 id = "classicRecommendations",
                 title = stringResource(Res.string.classic_recommendations),

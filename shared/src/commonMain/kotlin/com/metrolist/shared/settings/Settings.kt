@@ -228,6 +228,11 @@ import com.metrolist.shared.constants.SleepTimerDefaultFinishCurrentSongKey
 import com.metrolist.shared.constants.SleepTimerDefaultMinutesKey
 import com.metrolist.shared.constants.SliderTrackThicknessDpKey
 import com.metrolist.shared.constants.SlimNavBarKey
+import com.metrolist.shared.constants.SmartMixAutoplayKey
+import com.metrolist.shared.constants.SmartMixBeatSyncKey
+import com.metrolist.shared.constants.SmartMixCrossfadeKey
+import com.metrolist.shared.constants.SmartMixHarmonicKey
+import com.metrolist.shared.constants.SmartMixMaxTempoPercentKey
 import com.metrolist.shared.constants.SongShareLinkKey
 import com.metrolist.shared.constants.SonosphereEnabledKey
 import com.metrolist.shared.constants.SonosphereTokenKey
@@ -550,6 +555,11 @@ class Settings(
     var crossfadeEnabled by preference(false)
     var crossfadeDuration by preference(10f)
     var crossfadeGapless by preference(true)
+    var smartMixCrossfade by preference(SmartMixCrossfadeKey, false)
+    var smartMixAutoplay by preference(SmartMixAutoplayKey, false)
+    var smartMixMaxTempoPercent by preference(SmartMixMaxTempoPercentKey, 5f)
+    var smartMixHarmonic by preference(SmartMixHarmonicKey, true)
+    var smartMixBeatSync by preference(SmartMixBeatSyncKey, true)
     var audioOffloadFailedBuild by preference(AudioOffloadFailedBuildKey, "")
     var sponsorBlockEnabled by preference(SponsorBlockEnabledKey, false)
     var skipSilence by preference(false)

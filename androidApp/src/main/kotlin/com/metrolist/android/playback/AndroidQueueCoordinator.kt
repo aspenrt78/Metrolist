@@ -926,7 +926,14 @@ internal class AndroidQueueCoordinator(
                 isBlocked = { song -> isSongBlocked(song.id) },
                 songsOnly = player.queueSnapshots.value.recommendationsSongsOnly,
             )
-        val additions = if (limit != null && limit > 0) rawAdditions.take(limit) else rawAdditions
+        val anchor =
+            if (replaceGeneratedSongs) {
+                currentQueue.filterIndexed { index, _ -> index >= currentIndex && index !in generatedIndexSet }.lastOrNull()
+            } else {
+                currentQueue.lastOrNull()
+            }
+        val ranked = player.rankSmartMixRecommendations(anchor ?: player.currentSong.value, rawAdditions)
+        val additions = if (limit != null && limit > 0) ranked.take(limit) else ranked
 
         if (!isCurrent()) return false
         if (acceptCandidate != null) {
@@ -1225,12 +1232,13 @@ internal class AndroidQueueCoordinator(
         radioQueueContinuationClassic = requestClassic
         radioQueuePlaylistId = radioQueuePlaylistId ?: "RDAMVM$seedSongId"
 
+        val ranked = player.rankSmartMixRecommendations(currentQueue.lastOrNull() ?: player.currentSong.value, rawAdditions)
         val (toQueue, toSuggest) =
             if (promoteFirst) {
-                rawAdditions.take(QUEUE_AUTO_LOAD_LIMIT).map { it.copy(queueSourceTitle = QUEUE_SOURCE_AUTO_MIX) } to
-                    rawAdditions.drop(QUEUE_AUTO_LOAD_LIMIT)
+                ranked.take(QUEUE_AUTO_LOAD_LIMIT).map { it.copy(queueSourceTitle = QUEUE_SOURCE_AUTO_MIX) } to
+                    ranked.drop(QUEUE_AUTO_LOAD_LIMIT)
             } else {
-                emptyList<SongItem>() to rawAdditions
+                emptyList<SongItem>() to ranked
             }
 
         transitions.cancelNextTrackPreload()

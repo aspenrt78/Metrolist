@@ -557,6 +557,9 @@ internal class AndroidQueueTransitions(
         crossfadeJob?.cancel()
         crossfadeJob =
             scope.launch {
+                val outgoing = player.currentSong.value
+                val delayMs = outgoing?.let { player.prepareSmartMix(it, nextSong) } ?: 0L
+                if (delayMs > 0L) delay(delayMs.milliseconds)
                 if (!isPreloadedPlaybackModeCurrent() || !player.startNextPlayback()) {
                     val advanceAfterAbort = crossfadeCompletionGuard.takeConsumedCompletion()
                     crossfadeCompletionGuard.clear()

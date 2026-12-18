@@ -121,6 +121,16 @@ interface AndroidPlaybackPlayer {
         durationMs: Long,
     )
 
+    fun prepareSmartMix(
+        outgoing: SongItem,
+        incoming: SongItem,
+    ): Long = 0L
+
+    fun rankSmartMixRecommendations(
+        anchor: SongItem?,
+        songs: List<SongItem>,
+    ): List<SongItem> = songs
+
     fun startNextPlayback(): Boolean
 
     fun holdNextPlaybackAtStart()

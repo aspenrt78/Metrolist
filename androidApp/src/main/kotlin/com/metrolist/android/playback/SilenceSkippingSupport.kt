@@ -52,6 +52,7 @@ private const val MUSIC_SILENCE_THRESHOLD_DB = -50.0
 internal class SilenceSkippingSupport(
     context: Context,
     vararg extraProcessors: AudioProcessor,
+    analysisProcessor: AudioProcessor? = null,
     onAudioOutputEvent: ((String, Map<String, String>) -> Unit)? = null,
     onOutputSignal: (AudioOutputSignal) -> Unit = {},
 ) {
@@ -84,7 +85,9 @@ internal class SilenceSkippingSupport(
                 return pitchSafeAudioSink(
                     context,
                     enableAudioOutputPlaybackParams,
-                    playoutTracker.wrap(musicAudioProcessorChain(equalizer, *extraProcessors, detector)),
+                    playoutTracker.wrap(
+                        musicAudioProcessorChain(*listOfNotNull(analysisProcessor).toTypedArray(), equalizer, *extraProcessors, detector),
+                    ),
                     outputProvider = {
                         playoutTracker.wrap(
                             audioPositionDiagnostics.wrap(

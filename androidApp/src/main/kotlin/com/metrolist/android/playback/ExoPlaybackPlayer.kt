@@ -403,6 +403,10 @@ class ExoPlaybackPlayer(
             .build()
     private val silenceSupport = mutableMapOf<ExoPlayer, SilenceSkippingSupport>()
     private val normalizationProcessors = WeakHashMap<ExoPlayer, NormalizationAudioProcessor>()
+    private val smartMixLibrary = SmartMixLibrary(this.context)
+    private val smartMixProcessors = WeakHashMap<ExoPlayer, SmartMixAudioProcessor>()
+    private var smartMixPlayer: ExoPlayer? = null
+    private var smartMixRestoreJob: Job? = null
     private val audioTrackConfigurations = WeakHashMap<ExoPlayer, AudioTrackConfig>()
     private val playerInstanceIds = WeakHashMap<Player, Long>()
     private val pendingVolumeLogs = mutableMapOf<Player, Job>()
@@ -433,12 +437,14 @@ class ExoPlaybackPlayer(
         audioSessionId: Int = sharedAudioSessionId,
     ): ExoPlayer {
         val normalization = NormalizationAudioProcessor { it.normalizationGain().coerceAtLeast(1f) }
+        val smartMix = SmartMixAudioProcessor(smartMixLibrary, scope).apply { enabled = smartMixAnalysisEnabled() }
         lateinit var createdPlayer: ExoPlayer
         var routeObserved = false
         val silence =
             SilenceSkippingSupport(
                 context,
                 normalization,
+                analysisProcessor = smartMix,
                 onAudioOutputEvent = { event, details ->
                     scope.launch {
                         recordPlaybackState(
@@ -484,6 +490,7 @@ class ExoPlaybackPlayer(
                         Player.REPEAT_MODE_OFF
                     }
                 normalizationProcessors[this] = normalization
+                smartMixProcessors[this] = smartMix
                 silenceSupport[this] = silence
                 silence.attach(this)
                 val player = this
@@ -584,6 +591,12 @@ class ExoPlaybackPlayer(
 
     private fun releasePlayer(player: ExoPlayer) {
         pendingVolumeLogs.remove(player)?.cancel()
+        if (smartMixPlayer === player) {
+            smartMixRestoreJob?.cancel()
+            smartMixRestoreJob = null
+            smartMixPlayer = null
+        }
+        smartMixProcessors.remove(player)
         recordPlayerOutput(player, "release requested")
         systemAudioEffects.detach(player)
         silenceSupport.remove(player)?.close()
@@ -1127,10 +1140,12 @@ class ExoPlaybackPlayer(
     init {
         scope.launch {
             snapshotFlow {
-                Triple(
+                listOf(
                     EqualizerProfiles.configuration,
                     Settings.shared.skipSilence to Settings.shared.crossfadeEnabled,
                     Settings.shared.audioNormalization to Settings.shared.loudnessLevel,
+                    Settings.shared.smartMixCrossfade,
+                    Settings.shared.smartMixAutoplay,
                 )
             }.combine(AudioSpectrumMeter.hasConsumers) { _, _ -> Unit }
                 .collect { applyAudioPreferences() }
@@ -1278,6 +1293,7 @@ class ExoPlaybackPlayer(
         onPlaybackCommand()
         logCommand("pause")
         finishFadingOut()
+        resetSmartMix()
         exo.pause()
         if (nextStarted) nextPlayer?.pause()
         maybeRecoverAudioOutput(userAction = AudioOutputUserAction.PAUSE)
@@ -1305,6 +1321,7 @@ class ExoPlaybackPlayer(
         requestCounter++
         playbackTransitions.clear()
         finishFadingOut()
+        resetSmartMix()
         cancelNextInternal()
         val stoppedInstance = currentInstance
         val stoppedPosition = exo.currentPosition.coerceAtLeast(0L)
@@ -1353,6 +1370,7 @@ class ExoPlaybackPlayer(
         if (currentSong.value?.isLive == true) return
         onPlaybackCommand()
         finishFadingOut()
+        resetSmartMix()
         if (nextStarted) cancelNextInternal()
         val target = position.coerceAtLeast(0L)
         recordSeek(exo, target, source)
@@ -1420,7 +1438,103 @@ class ExoPlaybackPlayer(
 
     override fun applyAudioPreferences() {
         normalizationProcessors.values.forEach { it.refreshGain() }
+        smartMixProcessors.values.forEach { it.enabled = smartMixAnalysisEnabled() }
+        if (!Settings.shared.crossfadeEnabled || !Settings.shared.smartMixCrossfade) resetSmartMix()
         applyPlaybackGains()
+    }
+
+    private fun smartMixAnalysisEnabled(): Boolean =
+        Settings.shared.smartMixAutoplay || (Settings.shared.crossfadeEnabled && Settings.shared.smartMixCrossfade)
+
+    override fun rankSmartMixRecommendations(
+        anchor: SongItem?,
+        songs: List<SongItem>,
+    ): List<SongItem> {
+        if (!Settings.shared.smartMixAutoplay || anchor == null || anchor.isPodcast || anchor.isLive) return songs
+        val profile =
+            smartMixLibrary.profile(anchor.id)
+                ?: smartMixLibrary.profile(currentSong.value?.id)
+                ?: return songs
+        val limit = Settings.shared.smartMixMaxTempoPercent.coerceIn(1f, 10f) / 100.0
+        return songs.sortedBy { song ->
+            val incoming = smartMixLibrary.profile(song.id)
+            if (incoming == null || song.isPodcast || song.isLive) {
+                Double.POSITIVE_INFINITY
+            } else {
+                val difference = abs(smartMixTempoRatio(profile, incoming) - 1.0)
+                if (difference <= limit) difference else Double.POSITIVE_INFINITY
+            }
+        }
+    }
+
+    override fun prepareSmartMix(
+        outgoing: SongItem,
+        incoming: SongItem,
+    ): Long {
+        if (!Settings.shared.smartMixCrossfade || !Settings.shared.crossfadeEnabled ||
+            !canFadeOutAfterPromotion || isCasting() || controllerClock != null ||
+            outgoing.isLive || incoming.isLive || outgoing.isPodcast || incoming.isPodcast
+        ) {
+            return 0L
+        }
+        val candidate = nextPlayer ?: return 0L
+        resetSmartMix()
+        val from = smartMixLibrary.profile(currentResource?.videoId) ?: return 0L
+        val to = smartMixLibrary.profile(nextResource?.videoId) ?: return 0L
+        val position = getRealtimePositionMs()
+        val base = currentTempoPitch()
+        val plan =
+            smartMixPlan(
+                outgoing = from,
+                incoming = to,
+                maxTempoPercent = Settings.shared.smartMixMaxTempoPercent.coerceIn(1f, 10f),
+                matchKey = Settings.shared.smartMixHarmonic,
+                matchBeat = Settings.shared.smartMixBeatSync && !Settings.shared.skipSilence,
+                positionMs = position,
+                speed = base.speed,
+                pitch = base.pitch,
+            ) ?: return 0L
+        val speed = normalizePlaybackTempo(plan.speed) ?: return 0L
+        val pitch = normalizePlaybackTempo(plan.pitch) ?: return 0L
+        if (speed != plan.speed || pitch != plan.pitch) return 0L
+        if (speed != base.speed || pitch != base.pitch) {
+            smartMixPlayer = candidate
+            setPlaybackParameters(candidate, PlaybackParameters(speed, pitch))
+        }
+        val remainingMs = (_duration.value - position) / base.speed
+        return plan.startDelayMs.takeIf { it < remainingMs - 750 } ?: 0L
+    }
+
+    private fun resetSmartMix() {
+        smartMixRestoreJob?.cancel()
+        smartMixRestoreJob = null
+        val target = smartMixPlayer ?: return
+        smartMixPlayer = null
+        setPlaybackParameters(target, currentTempoPitch())
+    }
+
+    private fun restoreSmartMixAfterFade() {
+        val target = smartMixPlayer?.takeIf { it === exo } ?: return
+        smartMixRestoreJob?.cancel()
+        val from = target.playbackParameters
+        val base = currentTempoPitch()
+        smartMixRestoreJob =
+            scope.launch {
+                repeat(6) { step ->
+                    delay(500L.milliseconds)
+                    if (smartMixPlayer !== target || exo !== target) return@launch
+                    val fraction = (step + 1) / 6f
+                    setPlaybackParameters(
+                        target,
+                        PlaybackParameters(
+                            from.speed + (base.speed - from.speed) * fraction,
+                            from.pitch + (base.pitch - from.pitch) * fraction,
+                        ),
+                    )
+                }
+                smartMixPlayer = null
+                smartMixRestoreJob = null
+            }
     }
 
     override fun setAudioOutputEnabled(enabled: Boolean) {
@@ -1445,6 +1559,7 @@ class ExoPlaybackPlayer(
         val parameters: PlaybackParameters
         synchronized(tempoPitchLock) {
             if (_playbackSpeed.value == normalizedSpeed && _playbackPitch.value == normalizedPitch) return
+            resetSmartMix()
             _playbackSpeed.value = normalizedSpeed
             _playbackPitch.value = normalizedPitch
             parameters = PlaybackParameters(normalizedSpeed, normalizedPitch)
@@ -1458,6 +1573,7 @@ class ExoPlaybackPlayer(
         val normalizedSpeed = normalizePlaybackTempo(speed) ?: return
         synchronized(tempoPitchLock) {
             if (_playbackSpeed.value == normalizedSpeed) return
+            resetSmartMix()
             _playbackSpeed.value = normalizedSpeed
             val parameters = PlaybackParameters(normalizedSpeed, _playbackPitch.value)
             setPlaybackParameters(exo, parameters)
@@ -1470,6 +1586,7 @@ class ExoPlaybackPlayer(
         val normalizedPitch = normalizePlaybackTempo(pitch) ?: return
         synchronized(tempoPitchLock) {
             if (_playbackPitch.value == normalizedPitch) return
+            resetSmartMix()
             _playbackPitch.value = normalizedPitch
             val parameters = PlaybackParameters(_playbackSpeed.value, normalizedPitch)
             setPlaybackParameters(exo, parameters)
@@ -2322,7 +2439,7 @@ class ExoPlaybackPlayer(
                     skipSilence = Settings.shared.skipSilence,
                     speed = parameters.speed,
                     pitch = parameters.pitch,
-                    crossfade = Settings.shared.crossfadeEnabled,
+                    crossfade = Settings.shared.crossfadeEnabled || smartMixAnalysisEnabled(),
                     meterActive = AudioSpectrumMeter.hasConsumers.value,
                     audioResourceAvailable = resource != null,
                     outputFailed = offloadFailed,
@@ -2371,7 +2488,7 @@ class ExoPlaybackPlayer(
         val incomingTracker = silenceSupport.getValue(incoming).playoutTracker
         if (outgoing.audioSessionId == incoming.audioSessionId && outgoingTracker.canFadePcm && incomingTracker.canFadePcm) {
             val duration = durationMs.coerceAtLeast(1L)
-            val speed = _playbackSpeed.value
+            val speed = outgoing.playbackParameters.speed
             outgoingTracker.fade = PcmCrossfade.Fade(false, progress, duration, speed)
             incomingTracker.fade = PcmCrossfade.Fade(true, progress, duration, speed)
         } else {
@@ -2488,7 +2605,7 @@ class ExoPlaybackPlayer(
             positionMs = candidate.currentPosition.coerceAtLeast(0L),
             isRendering = candidate.isPlaying,
             wantsPlayback = candidate.playWhenReady,
-            playbackSpeed = _playbackSpeed.value,
+            playbackSpeed = candidate.playbackParameters.speed,
         )
     }
 
@@ -2800,6 +2917,7 @@ class ExoPlaybackPlayer(
         if (tail != null) {
             tail.job = scope.launch { runFadeOut(tail) }
         } else {
+            restoreSmartMixAfterFade()
             if (previousInstance > 0L) previousReporter.onPlaybackStopped(previousInstance, previousPosition)
             retirePlaybackReporter(previousReporter)
         }
@@ -2840,7 +2958,7 @@ class ExoPlaybackPlayer(
                 positionMs = tailPositionMs,
                 isRendering = tail.player.isPlaying,
                 wantsPlayback = tail.player.playWhenReady,
-                playbackSpeed = _playbackSpeed.value,
+                playbackSpeed = tail.player.playbackParameters.speed,
             )
             delay(FADE_OUT_UPDATE_INTERVAL_MS)
         }
@@ -2860,6 +2978,7 @@ class ExoPlaybackPlayer(
         silenceSupport[exo]?.playoutTracker?.fade = null
         transitionGain = 1f
         applyPlaybackGains()
+        restoreSmartMixAfterFade()
     }
 
     override fun invalidateActiveStreamForNetworkChange() {
@@ -2936,6 +3055,7 @@ class ExoPlaybackPlayer(
     ): Boolean =
         withContext(Dispatchers.Main.immediate) {
             finishFadingOut()
+            resetSmartMix()
             Timber.tag(MUSIC_VIDEO_TAG).d(
                 "prepare requested player=%s videoId=%s positionMs=%d resume=%s recoveryInstance=%s replaceQueueItem=%s %s",
                 playerId(),
@@ -3660,6 +3780,7 @@ class ExoPlaybackPlayer(
     ) {
         song ?: return
         finishFadingOut()
+        resetSmartMix()
         MetroEasterEggState.markSkip(if (backward) currentQueueEntryKey() else null)
         cancelNextInternal()
         val startPositionMs = positionMs.coerceAtLeast(0L)
@@ -3734,7 +3855,7 @@ class ExoPlaybackPlayer(
                     positionMs = reportingPosition,
                     isRendering = exo.isPlaying,
                     wantsPlayback = exo.playWhenReady,
-                    playbackSpeed = _playbackSpeed.value,
+                    playbackSpeed = exo.playbackParameters.speed,
                 )
             }
         }
@@ -3849,6 +3970,7 @@ class ExoPlaybackPlayer(
         lastEofInstance = completedInstance
         // The promoted track can end before the outgoing tail does, so silence the tail before reporting the end.
         finishFadingOut()
+        if (smartMixPlayer === exo) resetSmartMix()
         startPreloadedNextAtEof?.invoke(completedInstance)
         completedReporter.onPlaybackEnded(completedInstance, positionMs)
         onEOFPlaybackInstanceState.tryEmit(completedInstance)

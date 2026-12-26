@@ -34,6 +34,7 @@ internal fun smartMixPlan(
     matchKey: Boolean,
     matchBeat: Boolean,
     bars: Int,
+    configuredDurationMs: Long,
     outgoingDurationMs: Long,
     incomingDurationMs: Long,
     speed: Float,
@@ -61,10 +62,17 @@ internal fun smartMixPlan(
             outgoingDurationMs - 1_000.0 - alignmentMargin,
             incomingDurationMs / ratio - 1_000.0,
         )
-    val availableBars = (maximumFadeMs / barMs).toInt()
-    val transitionBars = minOf(bars.coerceIn(1, 16), availableBars)
-    if (transitionBars < 1) return null
-    val durationMs = (transitionBars * barMs).roundToLong()
+    val durationMs =
+        if (matchBeat) {
+            val availableBars = (maximumFadeMs / barMs).toInt()
+            val transitionBars = minOf(bars.coerceIn(1, 16), availableBars)
+            if (transitionBars < 1) return null
+            (transitionBars * barMs).roundToLong()
+        } else {
+            val timed = minOf(configuredDurationMs.toDouble(), maximumFadeMs)
+            if (timed < 1_000.0) return null
+            timed.roundToLong()
+        }
     val latestStart = outgoingDurationMs - durationMs - 250L
     val startPositionMs =
         if (phase != null) {

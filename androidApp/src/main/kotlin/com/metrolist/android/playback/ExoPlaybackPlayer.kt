@@ -1185,7 +1185,7 @@ class ExoPlaybackPlayer(
                 }.combine(
                     snapshotFlow {
                         val duration =
-                            if (Settings.shared.smartMixCrossfade) {
+                            if (Settings.shared.smartMixCrossfade && Settings.shared.smartMixBeatSync) {
                                 // The analyzer accepts tempos down to 60 BPM: at most four seconds per bar.
                                 maxOf(Settings.shared.crossfadeDuration, Settings.shared.smartMixBars.coerceIn(1, 16) * 4f + 2f)
                             } else {
@@ -1502,6 +1502,7 @@ class ExoPlaybackPlayer(
                 matchKey = Settings.shared.smartMixHarmonic,
                 matchBeat = Settings.shared.smartMixBeatSync,
                 bars = Settings.shared.smartMixBars,
+                configuredDurationMs = (Settings.shared.crossfadeDuration * 1_000f).toLong().coerceAtLeast(1_000L),
                 outgoingDurationMs = outgoingDurationMs,
                 incomingDurationMs = incomingDurationMs,
                 speed = base.speed,

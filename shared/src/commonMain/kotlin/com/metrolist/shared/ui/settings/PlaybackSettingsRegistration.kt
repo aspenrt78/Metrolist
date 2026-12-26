@@ -269,11 +269,13 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 settings.crossfadeEnabled = it
                 host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
             }
+            val beatMatchedCrossfade =
+                host.platform == SettingsPlatform.ANDROID && settings.smartMixCrossfade && settings.smartMixBeatSync
             inlineSlider(
                 id = "crossfadeDuration",
                 title =
                     stringResource(
-                        if (host.platform == SettingsPlatform.ANDROID && settings.smartMixCrossfade) {
+                        if (beatMatchedCrossfade) {
                             Res.string.smart_mix_fallback_duration
                         } else {
                             Res.string.crossfade_duration
@@ -289,7 +291,7 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 defaultValue = settings.defaultValue(settings::crossfadeDuration),
                 range = 1f..15f,
                 steps = 13,
-                enabled = settings.crossfadeEnabled,
+                enabled = settings.crossfadeEnabled && !beatMatchedCrossfade,
             ) {
                 settings.crossfadeDuration = it.roundToInt().toFloat()
                 host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
@@ -312,6 +314,13 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                     checked = settings.smartMixCrossfade,
                     enabled = settings.crossfadeEnabled,
                 ) { settings.smartMixCrossfade = it }
+                switch(
+                    id = "smartMixBeatSync",
+                    title = stringResource(Res.string.smart_mix_beat_sync),
+                    description = stringResource(Res.string.smart_mix_beat_sync_description),
+                    checked = settings.smartMixBeatSync,
+                    enabled = settings.crossfadeEnabled && settings.smartMixCrossfade,
+                ) { settings.smartMixBeatSync = it }
                 val barChoices =
                     listOf(1, 2, 4, 8, 16).map { bars ->
                         SettingsChoice(bars.toString(), pluralStringResource(Res.plurals.smart_mix_bar_count, bars, bars))
@@ -323,7 +332,7 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                     valueLabel = selectedBars.label,
                     choices = barChoices,
                     selectedChoiceId = selectedBars.id,
-                    enabled = settings.crossfadeEnabled && settings.smartMixCrossfade,
+                    enabled = settings.crossfadeEnabled && beatMatchedCrossfade,
                     description = stringResource(Res.string.smart_mix_transition_length_description),
                 ) { settings.smartMixBars = it.toInt() }
                 switch(
@@ -333,13 +342,6 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                     checked = settings.smartMixHarmonic,
                     enabled = settings.crossfadeEnabled && settings.smartMixCrossfade,
                 ) { settings.smartMixHarmonic = it }
-                switch(
-                    id = "smartMixBeatSync",
-                    title = stringResource(Res.string.smart_mix_beat_sync),
-                    description = stringResource(Res.string.smart_mix_beat_sync_description),
-                    checked = settings.smartMixBeatSync,
-                    enabled = settings.crossfadeEnabled && settings.smartMixCrossfade,
-                ) { settings.smartMixBeatSync = it }
                 inlineSlider(
                     id = "smartMixMaxTempoPercent",
                     title = stringResource(Res.string.smart_mix_tempo_difference),

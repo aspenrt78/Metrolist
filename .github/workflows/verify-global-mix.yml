@@ -1,0 +1,20 @@
+name: Verify global Mix
+
+on:
+  push:
+    branches: [ci/global-mix-build]
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    uses: ./.github/workflows/reusable-android-build.yml
+    with:
+      variant: debug
+      upload-artifact: true
+      require-signing: false
+  desktop:
+    uses: ./.github/workflows/reusable-desktop-verify.yml
+    with:
+      include-arm64: false
